@@ -21,7 +21,7 @@
     function px(n) { return UnitValue(n, "px"); }
     function bounds(layer) {
         var b = layer.bounds;
-        return [b[0].as("px"), b[1].as("px"), b[2].as("px"), b[3].as("px")];
+        return [Math.round(b[0].as("px")), Math.round(b[1].as("px")), Math.round(b[2].as("px")), Math.round(b[3].as("px"))];
     }
     var spec = posterLayerReadJSON(manifestFile);
     var output = relativeFile(spec.output, /\.psd$/i);
@@ -32,7 +32,7 @@
     var resolution = spec.resolution === undefined ? 72 : numeric(spec.resolution, "resolution");
     if (resolution <= 0) throw Error("resolution 应大于 0");
     function checkSize(doc) {
-        if (doc.width.as("px") !== w || doc.height.as("px") !== h)
+        if (Math.round(doc.width.as("px")) !== w || Math.round(doc.height.as("px")) !== h)
             throw Error("画布尺寸不符 " + doc.name + "，预期 " + w + " × " + h);
     }
     function freshFile(dir, ext) {
@@ -77,6 +77,10 @@
         var ref = new ActionReference();
         ref.putIdentifier(c("Lyr "), layer.id);
         return ref;
+    }
+    function hasMask(descriptor, name) {
+        var key = sid(name);
+        return descriptor.hasKey(key) && descriptor.getBoolean(key);
     }
     function setMaskEnabled(layer, state) {
         var edit = new ActionDescriptor(), props = new ActionDescriptor();
@@ -168,11 +172,14 @@
             var n = nodes[k], top = parent.layers.length ? parent.layers[0] : null, layer;
             if (!n || typeof n.name !== "string" || !n.name.length) throw Error("图层缺少名称");
             if (n.mask !== undefined && n.type !== "raster") throw Error("仅像素图层支持 mask " + n.name);
+            if (n.blend !== undefined && (n.type !== "raster" || (n.blend !== "normal" && n.blend !== "multiply")))
+                throw Error("像素层 blend 仅支持 normal 或 multiply " + n.name);
             if (n.type === "group") layer = parent.layerSets.add();
             else if (n.type === "raster") layer = raster(n);
             else if (n.type === "text") layer = typeLayer(n, parent);
             else throw Error("未知图层类型 " + n.type);
             layer.name = n.name;
+            if (n.blend === "multiply") layer.blendMode = BlendMode.MULTIPLY;
             if (top) layer.move(top, ElementPlacement.PLACEBEFORE);
             else if (parent.typename === "LayerSet" && n.type === "raster")
                 layer.move(parent, ElementPlacement.INSIDE);
@@ -184,6 +191,10 @@
         for (var k = 0; k < nodes.length; k++) {
             var n = nodes[k], layer = parent.layers[nodes.length - k - 1];
             if (layer.name !== n.name) throw Error("复开后图层顺序不同 " + n.name);
+            var saved = executeActionGet(layerRef(layer));
+            var masked = n.mask !== undefined;
+            if (hasMask(saved, "hasUserMask") !== masked || hasMask(saved, "hasVectorMask") ||
+                hasMask(saved, "hasFilterMask")) throw Error("复开后蒙版与清单不一致 " + n.name);
             if (n.type === "group") {
                 if (layer.typename !== "LayerSet") throw Error("缺少图层组 " + n.name);
                 verify(n.layers, layer);
@@ -191,11 +202,11 @@
                 if (layer.kind !== LayerKind.TEXT || layer.textItem.contents !== content(n) ||
                     layer.textItem.font !== n.font) throw Error("文字图层复核失败 " + n.name);
             } else {
-                var masked = n.mask !== undefined;
+                var expectedBlend = n.blend === "multiply" ? BlendMode.MULTIPLY : BlendMode.NORMAL;
+                if (layer.blendMode !== expectedBlend) throw Error("复开后混合模式与清单不一致 " + n.name);
                 if (masked) {
-                    var saved = executeActionGet(layerRef(layer));
-                    if (!saved.getBoolean(sid("hasUserMask")) || !saved.getBoolean(sid("userMaskEnabled")) ||
-                        !saved.getBoolean(sid("userMaskLinked"))) throw Error("复开后未找到已启用且链接的像素蒙版 " + n.name);
+                    if (!saved.getBoolean(sid("userMaskEnabled")) ||
+                        !saved.getBoolean(sid("userMaskLinked"))) throw Error("复开后像素蒙版未启用或未链接 " + n.name);
                     setMaskEnabled(layer, false);
                 }
                 try {
@@ -225,6 +236,7 @@
         target.close(SaveOptions.DONOTSAVECHANGES); target = null;
         reopened = app.open(staged);
         checkSize(reopened);
+        if (Math.abs(reopened.resolution - resolution) > 0.001) throw Error("复开后分辨率与清单不同");
         verify(spec.layers, reopened);
         reopened.close(SaveOptions.DONOTSAVECHANGES); reopened = null;
         if (output.exists || !staged.rename(File.decode(output.name))) throw Error("无法存入新 PSD " + output.fsName);

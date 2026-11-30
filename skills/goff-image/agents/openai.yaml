@@ -1,6 +1,6 @@
 interface:
   display_name: "Goff Image 图像拆层"
-  short_description: "选择 95% 或 99% 严格相同的 Photoshop 拆图验收条件"
-  default_prompt: "打开 $goff-image，选择这次拆图的代际。"
+  short_description: "默认 95%，交完整独立素材、带蒙版 PSD 和无水印 JPG"
+  default_prompt: "使用 $goff-image 拆这张图，默认 95% 档，交完整独立素材包、保留实际操作的带蒙版分层 PSD 和无水印高清 JPG。"
 policy:
   allow_implicit_invocation: false

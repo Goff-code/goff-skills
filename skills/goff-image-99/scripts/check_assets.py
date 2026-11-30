@@ -1,12 +1,14 @@
 """Validate full-canvas PNG layers and optionally pack them. Requires Pillow."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sys
 import tempfile
+from typing import NamedTuple, Optional
 import unicodedata
 import zipfile
 
@@ -14,6 +16,16 @@ try:
     from PIL import Image
 except ImportError:
     sys.exit("This script requires Python with Pillow. Select an interpreter with PIL installed.")
+
+
+class Asset(NamedTuple):
+    path: Path
+    archive_name: str
+    mask: Optional[Path]
+    complete: Optional[Path]
+    kind: str
+    blend: str
+    standalone: bool
 
 
 def ordered_leaves(layers, prefix=""):
@@ -34,8 +46,13 @@ def ordered_leaves(layers, prefix=""):
         safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name.strip()).rstrip(". ")
         entry = f"{prefix}{index:02d} {safe_name or 'layer'}"
         kind = layer.get("type")
-        if "mask" in layer and kind != "raster":
-            raise ValueError(f"{entry}: mask is supported only on a raster layer")
+        for field in ("mask", "completeFile", "blend", "standalone"):
+            if field in layer and kind != "raster":
+                raise ValueError(f"{entry}: {field} is supported only on a raster layer")
+        if layer.get("blend", "normal") not in ("normal", "multiply"):
+            raise ValueError(f"{entry}: blend must be normal or multiply")
+        if "standalone" in layer and type(layer["standalone"]) is not bool:
+            raise ValueError(f"{entry}: standalone must be true or false")
         if kind == "group":
             yield from ordered_leaves(layer.get("layers"), entry + "/")
         elif kind in ("raster", "text"):
@@ -52,12 +69,12 @@ def alpha_extrema(image):
     return 255, 255
 
 
-def image_alpha(path, canvas):
+def image_alpha(path, canvas=None):
     # verify() checks the PNG chunks. Reopen to decode pixels and measure alpha.
     with Image.open(path) as image:
         if image.format != "PNG" or getattr(image, "n_frames", 1) != 1:
             raise ValueError(f"{path}: expected a single-frame PNG")
-        if image.size != canvas:
+        if canvas is not None and image.size != canvas:
             raise ValueError(f"{path}: {image.size} differs from the canvas {canvas}")
         image.verify()
     with Image.open(path) as image:
@@ -98,7 +115,7 @@ def check_source(path, canvas):
         return source.format == "PNG" and alpha_extrema(source)[0] < 255
 
 
-def check_layers(manifest, source, require_text):
+def check_layers(manifest, source, require_text, *, no_masks=False, standalone_only=False):
     doc = json.loads(manifest.read_text(encoding="utf-8-sig"))
     if not isinstance(doc, dict):
         raise ValueError("Expected a JSON object")
@@ -132,10 +149,13 @@ def check_layers(manifest, source, require_text):
             print(f"{archive_path}: 待 PSD 导出文字 PNG ({file})")
             continue
         low, high = image_alpha(path, canvas)
+        raw_low = low
         if high == 0:
             raise ValueError(f"{archive_path}: empty layer, all alpha values are zero")
         mask_path = None
         if "mask" in layer:
+            if no_masks:
+                raise ValueError(f"{archive_path}: remove mask from the no-mask manifest and supply a PNG with final alpha")
             mask_path = input_path(manifest.parent, layer["mask"], archive_path + " mask")
             if mask_path == path:
                 raise ValueError(f"{archive_path}: use separate artwork and mask files")
@@ -152,36 +172,84 @@ def check_layers(manifest, source, require_text):
         full_canvas_alpha = low < 255 and (single_raster or overlay)
         if not background and low != 0 and not full_canvas_alpha:
             raise ValueError(f"{archive_path}: no fully transparent exterior (minimum alpha {low})")
+        complete_path = None
+        if "completeFile" in layer:
+            complete_path = input_path(manifest.parent, layer["completeFile"], archive_path + " completeFile")
+            full_low, full_high = image_alpha(complete_path)
+            if full_high == 0 or (not background and not overlay and full_low != 0):
+                raise ValueError(f"{archive_path}: complete standalone asset needs visible pixels and a transparent exterior")
+        standalone = layer.get("standalone", True)
+        if (standalone_only and standalone and mask_path and complete_path is None and not background
+                and raw_low != 0 and not ((overlay or single_raster) and raw_low < 255)):
+            raise ValueError(f"{archive_path}: original has no transparent exterior; supply a clean completeFile")
         print(f"{archive_path}: {canvas[0]}x{canvas[1]}, alpha {low}..{high}")
-        entries.append((path, archive_path, mask_path))
+        entries.append(Asset(path, archive_path, mask_path, complete_path, layer["type"],
+                             layer.get("blend", "normal"), standalone))
     return entries
 
 
-def pack(entries, destination):
+def stream_digest(stream):
+    check = hashlib.sha256()
+    for block in iter(lambda: stream.read(1024 * 1024), b""):
+        check.update(block)
+    return check.hexdigest()
+
+
+def pack(entries, destination, standalone_only=False):
     if destination.suffix.lower() != ".zip":
-        raise ValueError("The --zip destination must end in .zip")
+        raise ValueError("The archive destination must end in .zip")
+    if standalone_only:
+        entries = [asset for asset in entries if asset.kind == "raster" and asset.standalone]
+        if not entries:
+            raise ValueError("No complete raster assets were selected for the customer package")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as temp:
         temporary = Path(temp.name)
     try:
+        expected = []
+        originals = {}
+        placement = []
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as archive:
-            expected = []
-            for path, name, mask_path in entries:
-                expected.append(name)
-                if mask_path is None:
-                    archive.write(path, name)
+            def include_original(path, member):
+                archive.write(path, member)
+                expected.append(member)
+                originals[member] = path
+
+            with Image.open(entries[0].path) as first:
+                canvas = first.size
+            for asset in entries:
+                if standalone_only:
+                    include_original(asset.complete or asset.path, asset.archive_name)
                     continue
-                with Image.open(path) as source:
-                    canvas = source.size
-                with masked_image(path, mask_path, canvas) as rendered, archive.open(name, "w", force_zip64=True) as out:
-                    rendered.save(out, "PNG")
-                folder = "蒙版源件/" + name[:-4] + "/"
-                for item, filename in ((path, "完整原件.png"), (mask_path, "显示蒙版.png")):
-                    archive.write(item, folder + filename)
-                    expected.append(folder + filename)
+                layer = {"file": asset.archive_name, "type": asset.kind, "blend": asset.blend}
+                placement.append(layer)
+                if asset.mask is None:
+                    include_original(asset.path, asset.archive_name)
+                else:
+                    with masked_image(asset.path, asset.mask, canvas) as rendered, archive.open(
+                            asset.archive_name, "w", force_zip64=True) as out:
+                        rendered.save(out, "PNG")
+                    expected.append(asset.archive_name)
+                    folder = "蒙版源件/" + asset.archive_name[:-4] + "/"
+                    include_original(asset.path, folder + "完整原件.png")
+                    include_original(asset.mask, folder + "显示蒙版.png")
+                if asset.complete is not None:
+                    member = "完整独立素材/" + asset.archive_name
+                    include_original(asset.complete, member)
+                    layer["completeFile"] = member
+            if not standalone_only:
+                metadata = "复装清单.json"
+                archive.writestr(metadata, json.dumps({
+                    "width": canvas[0], "height": canvas[1], "layerOrder": "bottom-to-top", "layers": placement,
+                }, ensure_ascii=False, indent=2) + "\n")
+                expected.append(metadata)
         with zipfile.ZipFile(temporary) as archive:
             if archive.namelist() != expected or archive.testzip() is not None:
                 raise ValueError("ZIP order or integrity check failed")
+            for member, original in originals.items():
+                with archive.open(member) as packed, original.open("rb") as source:
+                    if stream_digest(packed) != stream_digest(source):
+                        raise ValueError(f"ZIP member differs from its source: {member}")
         # Reserve the name exclusively; another run may have finished this ZIP.
         with destination.open("xb"):
             pass
@@ -198,13 +266,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--source", type=Path, help="Also check the original JPG/PNG display dimensions")
-    parser.add_argument("--zip", type=Path, help="Write a verified PNG bundle, requiring renders for text layers")
+    parser.add_argument("--no-masks", action="store_true", help="Require final alpha in the PNGs and reject PSD mask entries")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--standalone-zip", type=Path, help="Write complete standalone PNG assets only, without PSD masks")
+    output.add_argument("--zip", type=Path, help="Write the layer replay bundle, including optional masks and text renders")
     args = parser.parse_args()
+    destination = args.standalone_zip or args.zip
     try:
-        entries = check_layers(args.manifest, args.source, bool(args.zip))
-        if args.zip:
-            pack(entries, args.zip)
-        print(f"OK: {len(entries)} PNGs checked" + (f", packed in {args.zip}" if args.zip else ""))
+        entries = check_layers(args.manifest, args.source, bool(args.zip), no_masks=args.no_masks,
+                               standalone_only=bool(args.standalone_zip))
+        if destination:
+            pack(entries, destination, standalone_only=bool(args.standalone_zip))
+        print(f"OK: {len(entries)} layer PNGs checked" + (f", archive: {destination}" if destination else ""))
     except (ValueError, OSError, SyntaxError, zipfile.BadZipFile) as error:
         parser.exit(1, f"Asset check failed: {error}\n")
 

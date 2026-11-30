@@ -70,7 +70,13 @@ def make_plan(doc, audit):
     files=[s['file'] for s in shots]
     if len(set(files))!=len(files):
         raise ValueError('Duplicate proof destination; assign distinct text and proof PNG paths')
-    return {'psd':doc['output'],'shots':shots}
+    plan = {'psd': doc['output'], 'shots': shots}
+    expected_masks = [list(path) for path, layer in leaves.items() if 'mask' in layer]
+    if expected_masks:
+        plan['requiredMasks'] = expected_masks
+    else:
+        plan['requireNoMasks'] = True
+    return plan
 
 
 if __name__=='__main__':

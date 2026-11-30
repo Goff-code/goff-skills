@@ -9,6 +9,11 @@
     if (!configFile) return "Cancelled";
     #include "read_json.jsxinc"
     var config = posterLayerReadJSON(configFile);
+    if (config.requireNoMasks !== undefined && typeof config.requireNoMasks !== "boolean")
+        throw Error("requireNoMasks must be true or false");
+    if (config.requiredMasks !== undefined && (!(config.requiredMasks instanceof Array) ||
+        !config.requiredMasks.length || config.requireNoMasks))
+        throw Error("requiredMasks needs one or more layer paths and cannot be combined with requireNoMasks");
     var parent = configFile.parent;
     var original = relativeFile(config.psd);
     if (!original.exists || !/\.(psd|psb)$/i.test(original.name)) throw Error("PSD/PSB file missing: " + original);
@@ -19,10 +24,13 @@
         var shot = config.shots[i];
         if (!shot || typeof shot !== "object") throw Error("Invalid shot at index " + i);
         for (var field in shot) {
-            if (shot.hasOwnProperty(field) && !/^(file|hide|only|text|contents|unmask)$/.test(field)) throw Error("Unknown shot field: " + field);
+            if (shot.hasOwnProperty(field) && !/^(file|hide|only|text|contents|unmask|move|quality)$/.test(field)) throw Error("Unknown shot field: " + field);
         }
         var output = relativeFile(shot.file), key = "$" + output.fsName.toLowerCase();
         if (!/\.(png|jpg)$/i.test(shot.file)) throw Error("Output must end in .png or .jpg: " + output);
+        if (shot.quality !== undefined && (!/\.jpg$/i.test(shot.file) ||
+            typeof shot.quality !== "number" || shot.quality !== Math.floor(shot.quality) ||
+            shot.quality < 0 || shot.quality > 12)) throw Error("JPEG quality must be an integer from 0 to 12");
         if (seen[key] || output.exists || new Folder(output.fsName).exists) throw Error("Output already exists or is repeated: " + output);
         seen[key] = true;
         files.push(output);
@@ -45,6 +53,20 @@
             base = app.open(diskCopy);
         }
         var report = [Math.round(base.width.as("px")) + " x " + Math.round(base.height.as("px"))];
+        if (config.requireNoMasks) {
+            verifyNoMasks(base, "");
+            report.push("Verified 0 masks in reopened PSD");
+        }
+        if (config.requiredMasks) {
+            for (i = 0; i < config.requiredMasks.length; i++) {
+                var expectedPath = config.requiredMasks[i];
+                var mask = executeActionGet(maskLayerRef(findLayer(base, expectedPath)));
+                var has = stringIDToTypeID("hasUserMask"), enabled = stringIDToTypeID("userMaskEnabled");
+                if (!mask.hasKey(has) || !mask.getBoolean(has) || !mask.hasKey(enabled) || !mask.getBoolean(enabled))
+                    throw Error("Missing or disabled pixel mask in reopened PSD: " + expectedPath.join(" > "));
+            }
+            report.push("Verified " + config.requiredMasks.length + " enabled masks in reopened PSD");
+        }
         for (i = 0; i < config.shots.length; i++) validateShot(base, config.shots[i]);
         for (i = 0; i < config.shots.length; i++) {
             shot = config.shots[i];
@@ -57,6 +79,10 @@
             if (shot.unmask) {
                 for (var u = 0; u < shot.unmask.length; u++) disableMask(findLayer(copy, shot.unmask[u]));
             }
+            if (shot.move) {
+                var moving = findLayer(copy, shot.move.layer);
+                moving.translate(UnitValue(shot.move.dx, "px"), UnitValue(shot.move.dy, "px"));
+            }
             if (!makeFolder(files[i].parent)) throw Error("Cannot create output folder: " + files[i].parent);
             if (files[i].exists) throw Error("Refusing to overwrite: " + files[i]);
             var options;
@@ -65,7 +91,7 @@
                 options.compression = 5;
             } else {
                 options = new JPEGSaveOptions();
-                options.quality = 11;
+                options.quality = shot.quality === undefined ? 11 : shot.quality;
                 options.embedColorProfile = true;
             }
             var ext = /\.png$/i.test(shot.file) ? ".png" : ".jpg";
@@ -143,6 +169,19 @@
         ref.putIdentifier(charIDToTypeID("Lyr "), layer.id);
         return ref;
     }
+    function verifyNoMasks(node, prefix) {
+        var keys = ["hasUserMask", "hasVectorMask", "hasFilterMask"];
+        for (var i = 0; i < node.layers.length; i++) {
+            var layer = node.layers[i];
+            var path = prefix + layer.name;
+            var desc = executeActionGet(maskLayerRef(layer));
+            for (var j = 0; j < keys.length; j++) {
+                var key = stringIDToTypeID(keys[j]);
+                if (desc.hasKey(key) && desc.getBoolean(key)) throw Error("Unexpected mask in reopened PSD: " + path);
+            }
+            if (layer.typename === "LayerSet") verifyNoMasks(layer, path + " > ");
+        }
+    }
     function disableMask(layer) {
         var desc = new ActionDescriptor(), props = new ActionDescriptor();
         desc.putReference(charIDToTypeID("null"), maskLayerRef(layer));
@@ -151,6 +190,14 @@
         executeAction(charIDToTypeID("setd"), desc, DialogModes.NO);
     }
     function validateShot(doc, shot) {
+        if (shot.move !== undefined) {
+            var mv = shot.move;
+            if (!mv || typeof mv.dx !== "number" || typeof mv.dy !== "number" ||
+                !isFinite(mv.dx) || !isFinite(mv.dy) || mv.dx !== Math.round(mv.dx) ||
+                mv.dy !== Math.round(mv.dy) || (!mv.dx && !mv.dy) || shot.text)
+                throw Error("Move proof requires a layer path and a nonzero integer displacement");
+            findLayer(doc, mv.layer);
+        }
         if (shot.unmask !== undefined) {
             if (!(shot.unmask instanceof Array) || !shot.unmask.length) throw Error("unmask requires a non-empty list of layer paths");
             for (var u = 0; u < shot.unmask.length; u++) {
