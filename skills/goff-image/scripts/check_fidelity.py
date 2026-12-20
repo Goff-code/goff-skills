@@ -1,4 +1,4 @@
-"""Measure native-size pixel fidelity against a lossless, all-visible PSD export.
+"""Measure native-size pixel fidelity against a lossless, all-visible native export.
 
 Requires Pillow with LittleCMS. Compares 8-bit straight RGB/alpha in the same
 encoding. RGB is comparable where both pixels are visible; alpha is compared
@@ -107,7 +107,7 @@ def ensure_same_encoding(ref_meta, actual_meta):
     if ref_meta["encoding"] != actual_meta["encoding"]:
         raise ValueError(
             f"Different color encodings: {ref_meta['profile']} / {actual_meta['profile']}. "
-            "Keep the source profile in Photoshop or color-manage both files into the same documented 8-bit RGB profile before measuring."
+            "Keep the source profile in the native application or color-manage both files into the same documented 8-bit RGB profile before measuring."
         )
 
 
@@ -193,7 +193,7 @@ def print_stats(label, stats):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("original", type=Path)
-    parser.add_argument("proof", type=Path, help="lossless PNG rendered from the reopened PSD, all intended layers visible")
+    parser.add_argument("proof", type=Path, help="lossless PNG rendered from the reopened document, all intended layers visible")
     parser.add_argument("--min-exact", type=float, default=99, help="minimum exact pixel percentage, 99 to 100 (default 99)")
     parser.add_argument("--roi", action="append", default=[], metavar="NAME:X,Y,W,H", help="repeatable region in displayed source coordinates")
     parser.add_argument("--enforce-roi", action="store_true", help="require each selected ROI to meet the same threshold")
@@ -204,7 +204,7 @@ def main():
         if not math.isfinite(args.min_exact) or not 99 <= args.min_exact <= 100:
             raise ValueError("--min-exact must be between 99 and 100")
         if args.original.samefile(args.proof):
-            raise ValueError("Select the original and a separate PNG exported from the reopened PSD")
+            raise ValueError("Select the original and a separate PNG exported from the reopened document")
         targets = {args.original.resolve(), args.proof.resolve()}
         for out, ext in ((args.diff, ".png"), (args.json, ".json")):
             if out:

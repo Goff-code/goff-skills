@@ -1,0 +1,6 @@
+interface:
+  display_name: "goff-ai"
+  short_description: "按设计师顺序制作 Illustrator 分层源文件，优先矢量，复查 99% 并列出像素图"
+  default_prompt: "使用 $goff-ai 自动备料并在 Adobe Illustrator 分层绘制。优先矢量、文字可改，必要时仅将差异过大的独立对象换为高清图。保存并复开 .ai，核验严格像素一致率至少 99%，逐项报告像素图的位置和图层。"
+policy:
+  allow_implicit_invocation: false

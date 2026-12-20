@@ -1,4 +1,4 @@
-"""Verify full-resolution reconstruction and object-toggle evidence for goff-image."""
+"""Verify full-resolution reconstruction and object-toggle evidence for goff-psd."""
 import argparse
 import hashlib
 import json

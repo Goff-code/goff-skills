@@ -1,6 +1,6 @@
 interface:
   display_name: "goff-image"
-  short_description: "从原片和独立素材制作可编辑 PSD，复开核验图层与 99% 像素一致率"
-  default_prompt: "使用 $goff-image 按真实 Photoshop 制作顺序处理这张图。保留原件，独立备料，分层合成，复开检查关层、移位、蒙版和至少 99% 的严格像素一致率，交完整素材包、分层 PSD 和高清无水印 JPG。"
+  short_description: "单独提取一件或多件完整素材，补齐遮挡，检查透明边缘并交付独立 PNG"
+  default_prompt: "使用 $goff-image 提取我指定的独立素材。按后续怎么改决定拆合，保留原像素并补齐遮挡，检查透明边缘和原位，交可复用 PNG。"
 policy:
   allow_implicit_invocation: false

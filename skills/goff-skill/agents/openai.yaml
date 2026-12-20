@@ -1,6 +1,6 @@
 interface:
   display_name: "Goff Skills 总入口"
-  short_description: "选择四种思考方式，或用 goff-image 修图、拆层与合成"
-  default_prompt: "打开 $goff-skill，让我选择思考方式或 goff-image 图像制作。"
+  short_description: "选择四种思考方式，或单取素材、制作 PSD 与 Illustrator 文件"
+  default_prompt: "打开 $goff-skill，让我选择思考方式，或选择 goff-image、goff-psd、goff-ai。"
 policy:
   allow_implicit_invocation: false

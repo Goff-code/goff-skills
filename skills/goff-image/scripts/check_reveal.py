@@ -1,6 +1,6 @@
 """Check whether a previously occluded area actually gains visible content.
 
-Compare two PNG proofs exported from the same reopened PSD. Both hide the
+Compare two PNG proofs exported from the same reopened document. Both hide the
 occluder. The first keeps the expected rear object visible; the second also
 hides that object. Every specified ROI must independently meet the threshold.
 """

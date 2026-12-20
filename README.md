@@ -1,37 +1,86 @@
 # Goff Skills
 
-在 Codex 中使用 `$goff-skill` 打开菜单，也可以直接点名所需技能。
+在 Codex 里输入 [`$goff-skill`](skills/goff-skill/SKILL.md) 打开菜单，或直接点名需要的技能。设计工具可以单独提取素材、制作分层 PSD 或绘制可编辑的 Illustrator 文件。四种思考方式可以单独用，也可以组合。
 
-## 图像制作
+> **旧版用户请注意**　以前用 `$goff-image` 做 PSD 的任务，现在改用 `$goff-psd`。新版 `$goff-image` 专门提取独立素材，`$goff-ai` 负责制作 Illustrator 源文件。
 
-[goff-image](skills/goff-image/SKILL.md) 用于照片改造、画面拆层和 Photoshop 合成。用客户原片保留主体，独立准备新增素材，再按修图、调色、环境、前后物件、阴影和文字的实际编辑顺序制作 PSD。交付前复开检查独显、关层、移位、蒙版与内嵌来源。
+## 选一个设计技能
 
-- 使用示例　`$goff-image 保留原照中的建筑，清理杂物，更换地面。地面和花草要能分别隐藏。`
-- 默认交付完整独立 PNG 素材包、分层 PSD 和从重开工程导出的无水印高清 JPG。
-- 严格像素一致率要求至少 **99%**。还原用原始成图，有意改稿用独立确认的目标。未确定目标时只能报告同版存盘复现率。每张图实测，未达标或图层不能独立编辑时须标为待修。
-- 查看[制作顺序](skills/goff-image/references/photoshop-workflow.md)、[Photoshop 装配](skills/goff-image/references/assembly.md)与[验收方法](skills/goff-image/references/release-audit.md)。本地原生工程需要 Photoshop，检查脚本使用 Python 3 和 Pillow，部分修边工具另需 NumPy。
+| 想拿到什么 | 在 Codex 中调用 | 会得到什么 |
+| --- | --- | --- |
+| 一件或多件独立素材 | [`$goff-image`](skills/goff-image/SKILL.md) | 按后续用途拆分或保留整件，检查透明边缘和遮挡，导出独立 PNG。 |
+| 分层 Photoshop 文件 | [`$goff-psd`](skills/goff-psd/SKILL.md) | 按真实制作顺序组织原片、修补、主体、光影、文字和调整层，交付可编辑的 `.psd`、高清图片和独立素材包。 |
+| 分层 Illustrator 文件 | [`$goff-ai`](skills/goff-ai/SKILL.md) | 图形优先用矢量路径绘制，文字保留可编辑性，交付 `.ai`、高清图片和像素图使用说明。 |
 
-## 思考方式
+直接调用 `$goff-psd` 或 `$goff-ai` 即可完成备料和制作。同一版已有的完整素材会优先复用，缺少的素材在本次任务中准备，无需先运行 `$goff-image`。
 
-- `$goff-think-1` · 第一性原理
-- `$goff-think-2` · 先问再做
-- `$goff-think-3` · 跨领域借鉴
-- `$goff-think-4` · 反方检验
+### 同一张海报的三种用法
 
-用 `$goff-skill 1+4` 组合使用。打开菜单后也可以说“看第 3 条原文”。
+把原图、确认稿或源文件附在对话里，按需要选用其中一条。
 
-## 安装
-
-只安装图像技能
-
-```sh
-npx -y skills add Goff-code/goff-skills -a codex -g -s goff-image -y
+```text
+$goff-image 只取出花束，保留花瓣之间的透明孔隙，补齐被标题挡住的部分。
 ```
 
-安装整套技能
-
-```sh
-npx -y skills add Goff-code/goff-skills -a codex -g -s goff-skill -s goff-think-1 -s goff-think-2 -s goff-think-3 -s goff-think-4 -s goff-image -y
+```text
+$goff-psd 按确认稿制作分层海报。标题能改字，花束和影子一起移动，移走后背景要完整。
 ```
 
-升级已有安装时同步更新总菜单。若本机仍有旧的分档入口，先备份自定义内容，把旧目录移出技能扫描路径，再刷新技能列表。图像制作只需调用 `$goff-image`。
+```text
+$goff-ai 按确认稿绘制海报。文字能改，花束尽量画成矢量。列出最后用了高清像素图的位置和图层。
+```
+
+## 安装与升级
+
+以下命令需要 Node.js 和 npx。选择一种安装范围即可。
+
+**安装三个设计技能和总入口**
+
+```sh
+npx -y skills add Goff-code/goff-skills -a codex -g -s goff-image goff-psd goff-ai goff-skill -y
+```
+
+**安装整套技能，包含四种思考方式**
+
+```sh
+npx -y skills add Goff-code/goff-skills -a codex -g -s goff-skill goff-image goff-psd goff-ai goff-think-1 goff-think-2 goff-think-3 goff-think-4 -y
+```
+
+**只安装一个技能**，例如 Illustrator。也可以把命令里的 `goff-ai` 换成 `goff-image` 或 `goff-psd`。
+
+```sh
+npx -y skills add Goff-code/goff-skills -a codex -g -s goff-ai -y
+```
+
+升级前先备份自己的改动。使用旧版菜单时，选包含 `goff-skill` 的命令一起更新。若还保留早期按还原度分档的旧目录，备份后将它们移出技能扫描目录。刷新 Codex 技能列表，检查新名称。总入口中的思考方式需要安装对应的 `goff-think` 技能。
+
+### 运行环境
+
+- 制作和复查原生工程需要安装对应的 Adobe Photoshop 或 Illustrator。随附的自动化脚本适用于 macOS，需要允许控制对应应用。
+- 素材与像素检查脚本使用 Python 3.10 或更高版本，以及带 LittleCMS 的 Pillow。部分修边工具还需 NumPy。
+- 只有平面成图时，被遮挡的内容需要根据可见线索补全。推测补画的部分会单独说明。
+
+## 怎样验收源文件
+
+**画面还原和可编辑性分别检查。** 保存后从磁盘重开工程，逐画板导出无损 PNG。复原任务用原始成图作对照，改稿或新作使用独立确认的效果图。在相同尺寸、方向和色彩编码下，全画布与两图可见区域的并集都须达到 **99% 严格像素一致率**。同时测试改字、改色、隐藏、移动和替换，检查物体移走后的背景。
+
+**Illustrator 优先保留矢量。** 重绘后局部差异仍过大时，只把对应的独立对象换成高清像素图，再复开、复测。交付说明会列出所在画板、位置、图层、素材尺寸和替换原因。未导入像素图时也会明确说明。
+
+99% 是每份工程的验收门槛。未达标会列出差异和待修位置。没有独立对照图时，只能验证保存前后的画面能否复现。
+
+| 详细说明 | 操作与核验 |
+| --- | --- |
+| 独立素材 | [从已有工程取层](skills/goff-image/references/layers.md) · [判断如何拆件](skills/goff-image/references/material-decisions.md) · [素材清单与复用](skills/goff-image/references/materials.md) |
+| Photoshop | [制作顺序](skills/goff-psd/references/photoshop-workflow.md) · [分层装配](skills/goff-psd/references/assembly.md) · [复开与验收](skills/goff-psd/references/release-audit.md) |
+| Illustrator | [制作顺序](skills/goff-ai/references/workflow.md) · [原生绘制与清单](skills/goff-ai/references/native.md) · [验收与像素图说明](skills/goff-ai/references/acceptance.md) |
+
+## 四种思考方式
+
+| 技能 | 什么时候用 |
+| --- | --- |
+| [`$goff-think-1` · 第一性原理](skills/goff-think-1/SKILL.md) | 拆出真实需求，检查前提，寻找二选一之外的办法。 |
+| [`$goff-think-2` · 先问再做](skills/goff-think-2/SKILL.md) | 先澄清会改变方向的问题，再比较三种方案。 |
+| [`$goff-think-3` · 跨领域借鉴](skills/goff-think-3/SKILL.md) | 从其他行业寻找解决过同类问题的做法。 |
+| [`$goff-think-4` · 反方检验](skills/goff-think-4/SKILL.md) | 找出方案最容易失败的假设，判断是否值得继续。 |
+
+输入 `$goff-skill 1+4` 可以先拆解问题，再从反方检验结论。打开菜单后也可以说“看第 3 条原文”。

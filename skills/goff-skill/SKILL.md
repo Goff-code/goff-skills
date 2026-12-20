@@ -1,6 +1,6 @@
 ---
 name: goff-skill
-description: Goff Skills 总入口。用户主动调用 $goff-skill 时使用，在 goff-think-1 至 goff-think-4 中选择或组合思考方式，或使用 goff-image 进行图像拆层与 Photoshop 合成。
+description: Goff Skills 总入口。用户主动调用 $goff-skill 时使用，在 goff-think-1 至 goff-think-4 中选择或组合思考方式，或选择 goff-image 提取素材、goff-psd 制作分层 PSD、goff-ai 制作 Illustrator 源文件。
 ---
 # goff skill
 
@@ -13,7 +13,13 @@ description: Goff Skills 总入口。用户主动调用 $goff-skill 时使用，
 3. **goff-think-3 · 跨领域借鉴** · 抽象底层结构，迁移异业成熟解法并落地收敛。
 4. **goff-think-4 · 反方检验** · 站在最强反方直击致命假设，重新裁决方案去留。
 
-图像制作只列 **goff-image · 修图、拆层与 Photoshop 合成**。用户明确选择 goff-image 或在菜单中选择图像制作时，沿用已有图片和要求，读取 [goff-image](../goff-image/SKILL.md)。从独立原件分层制作，复开核验编辑性与至少 99% 的严格像素一致率。思考方式继续用原有的 1 至 4 编号。只安装了菜单且缺少图像技能时，说明需要安装 goff-image。
+图像制作提供三个独立选项。保留用户的原图和要求。只说“图像制作”时先展示这三项，用户已经明确选了一项时直接进入对应流程。四种思考方式仍用原来的编号。
+
+- **goff-image · 单取素材**　按使用方式拆分、补全和校验，交独立素材。到此结束。
+- **goff-psd · Photoshop 源文件**　自动备料，按实际设计顺序制作分层 PSD，复开核验可编辑性与 99% 严格像素一致率。
+- **goff-ai · Illustrator 源文件**　自动备料，优先矢量绘制，保留可编辑文字。按 99% 严格像素一致率复查并列明每一处高清像素图。
+
+用户明确选择后，读取总入口所在目录的同级目录下对应的 SKILL.md。单独安装总入口而缺少选中的技能时说明缺少的准确名称。两种源文件技能各自包含备料流程，用户无需再点一次素材技能。
 
 进入思考方式类别后，当前聊天的选择控件能在一题内显示四个选项时，用一题显示四项，并请用户单选或填写组合。否则显示编号菜单，接受 `goff-think-1`、`第一性原理`、`1` 等单选，也接受 `goff-think-1+goff-think-4`、`1+4` 或 `1、4` 等组合。
 
