@@ -45,7 +45,7 @@
     var oldDialogs = app.displayDialogs, oldUnits = app.preferences.rulerUnits, oldText = app.preferences.typeUnits;
     var target = null, reopened = null, staged = null;
 
-    function readPNG(pathname, consume) {
+    function readPNG(pathname, consume, placed) {
         var file = relativeFile(pathname, /\.png$/i);
         if (!file.exists) throw Error("找不到素材 " + file.fsName);
         var scratch = null, opened = null, count = app.documents.length;
@@ -65,7 +65,7 @@
                 opened = null;
                 throw Error("Photoshop 使用了已打开的素材，无法从磁盘核验 " + file.fsName);
             }
-            checkSize(opened);
+            if (!placed) checkSize(opened);
             return consume(opened);
         } finally {
             if (opened) opened.close(SaveOptions.DONOTSAVECHANGES);
@@ -128,14 +128,58 @@
         var before;
         var layer = readPNG(node.file, function (opened) {
             before = bounds(opened.activeLayer);
+            if (node.smart === true) executeAction(sid("newPlacedLayer"), new ActionDescriptor(), DialogModes.NO);
             return opened.activeLayer.duplicate(target, ElementPlacement.PLACEATBEGINNING);
-        });
+        }, !!node.place);
         app.activeDocument = target;
+        target.activeLayer = layer;
         var after = bounds(layer);
+        if (node.place) {
+            var box = node.place;
+            if (!node.smart || !(box instanceof Array) || box.length !== 4) throw Error("place requires a smart object and [x,y,w,h]");
+            for (var k = 0; k < 4; k++)
+                if (numeric(box[k], "place") !== Math.round(box[k]) || (k > 1 && box[k] < 1)) throw Error("Invalid place");
+            before = [box[0], box[1], box[0]+box[2], box[1]+box[3]];
+        }
+        if (node.smart && (after[2]-after[0] !== before[2]-before[0] || after[3]-after[1] !== before[3]-before[1])) {
+            layer.resize(100*(before[2]-before[0])/(after[2]-after[0]),
+                         100*(before[3]-before[1])/(after[3]-after[1]), AnchorPosition.MIDDLECENTER);
+            after = bounds(layer);
+        }
         if (after[0] !== before[0] || after[1] !== before[1])
             layer.translate(px(before[0] - after[0]), px(before[1] - after[1]));
+        // Smart object resampling can grow a translucent silhouette by a pixel.
+        node.expectedBounds = node.smart ? bounds(layer) : before;
         if (node.mask !== undefined) addMask(node, layer);
-        node.expectedBounds = before;
+        return layer;
+    }
+    function curves(node, below) {
+        var points = node.points;
+        if (!below || !(points instanceof Array) || points.length < 2 || points.length > 16)
+            throw Error("Curves needs a layer below and 2 to 16 points");
+        target.activeLayer = below;
+        var mk = new ActionDescriptor(), id = new ActionReference(), use = new ActionDescriptor();
+        var curve = new ActionDescriptor(), channels = new ActionList(), rgb = new ActionDescriptor();
+        var channel = new ActionReference(), data = new ActionList();
+        id.putClass(c("AdjL")); mk.putReference(c("null"), id);
+        curve.putEnumerated(sid("presetKind"), sid("presetKindType"), sid("presetKindCustom"));
+        channel.putEnumerated(c("Chnl"), c("Chnl"), c("Cmps")); rgb.putReference(c("Chnl"), channel);
+        for (var i=0; i<points.length; i++) {
+            var point = new ActionDescriptor(), x = numeric(points[i][0], "input"), y = numeric(points[i][1], "output");
+            if (x<0 || x>255 || y<0 || y>255 || (i && x<=points[i-1][0])) throw Error("Invalid curve");
+            point.putDouble(c("Hrzn"),x); point.putDouble(c("Vrtc"),y);
+            data.putObject(c("Pnt "), point);
+        }
+        rgb.putList(c("Crv "), data); channels.putObject(c("CrvA"), rgb);
+        curve.putList(c("Adjs"), channels); use.putObject(c("Type"), c("Crvs"), curve);
+        mk.putObject(c("Usng"), c("AdjL"), use); executeAction(c("Mk  "), mk, DialogModes.NO);
+        var layer = target.activeLayer;
+        // Remove only Photoshop's automatically added all-white adjustment mask.
+        if (hasMask(executeActionGet(layerRef(layer)), "hasUserMask")) {
+            var del = new ActionDescriptor(), mask = new ActionReference();
+            mask.putEnumerated(c("Chnl"), c("Chnl"), c("Msk ")); del.putReference(c("null"), mask);
+            del.putBoolean(c("Aply"), false); executeAction(c("Dlt "), del, DialogModes.NO);
+        }
         return layer;
     }
     function content(node) { return node.text.replace(/\r\n|\r|\n/g, "\r"); }
@@ -177,12 +221,17 @@
             if (n.type === "group") layer = parent.layerSets.add();
             else if (n.type === "raster") layer = raster(n);
             else if (n.type === "text") layer = typeLayer(n, parent);
+            else if (n.type === "curves") layer = curves(n, top);
             else throw Error("未知图层类型 " + n.type);
             layer.name = n.name;
             if (n.blend === "multiply") layer.blendMode = BlendMode.MULTIPLY;
             if (top) layer.move(top, ElementPlacement.PLACEBEFORE);
             else if (parent.typename === "LayerSet" && n.type === "raster")
                 layer.move(parent, ElementPlacement.INSIDE);
+            if (n.type === "curves") {
+                target.activeLayer = layer;
+                if (!!layer.grouped !== !!n.clip) layer.grouped = !!n.clip;
+            }
             if (n.type === "group") addStack(n.layers, layer);
         }
     }
@@ -198,10 +247,17 @@
             if (n.type === "group") {
                 if (layer.typename !== "LayerSet") throw Error("缺少图层组 " + n.name);
                 verify(n.layers, layer);
+            } else if (n.type === "curves") {
+                if (layer.kind !== LayerKind.CURVES || !!layer.grouped !== !!n.clip) throw Error("复开后曲线或剪贴关系不符 " + n.name+" "+layer.kind+" "+layer.grouped+" vs "+n.clip);
             } else if (n.type === "text") {
                 if (layer.kind !== LayerKind.TEXT || layer.textItem.contents !== content(n) ||
                     layer.textItem.font !== n.font) throw Error("文字图层复核失败 " + n.name);
             } else {
+                if (n.smart) {
+                    if (layer.kind !== LayerKind.SMARTOBJECT) throw Error("不是智能对象 " + n.name);
+                    var smart = saved.getObjectValue(sid("smartObject"));
+                    if (hasMask(smart, "linked")) throw Error("智能对象有外链 " + n.name);
+                } else if (layer.kind !== LayerKind.NORMAL) throw Error("像素层复核失败 " + n.name);
                 var expectedBlend = n.blend === "multiply" ? BlendMode.MULTIPLY : BlendMode.NORMAL;
                 if (layer.blendMode !== expectedBlend) throw Error("复开后混合模式与清单不一致 " + n.name);
                 if (masked) {
@@ -227,6 +283,11 @@
         var empty = target.activeLayer;
         addStack(spec.layers, target);
         empty.remove();
+        if (spec.beforeSave !== undefined) {
+            var proof = relativeFile(spec.beforeSave, /\.png$/i);
+            if (proof.exists || !proof.parent.exists) throw Error("保存前预览需使用已有目录下的新路径");
+            target.saveAs(proof, new PNGSaveOptions(), true, Extension.LOWERCASE);
+        }
         staged = freshFile(output.parent, ".psd");
         var options = new PhotoshopSaveOptions();
         options.layers = true;

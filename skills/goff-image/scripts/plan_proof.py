@@ -39,9 +39,20 @@ def make_plan(doc, audit):
         seen.add(key)
         shots.append(spec)
     shot('全开')
-    for p in leaves:
-        if leaves[p].get('role') == 'background':
-            shot('空景', only=[p])
+    for i in range(2, len(doc['layers'])):
+        group = [(entry['name'],) for entry in doc['layers'][:i]]
+        shot(f'过程-{i:02d}', only=group)
+    for i,(p,layer) in enumerate(leaves.items(), 1):
+        if layer.get('role') == 'background':
+            shot('底层独显', only=[p])
+            shot('关闭底层', hide=[p])
+        if layer.get('smart'):
+            shots.append({'file':f'校样/内嵌-{i:02d}.png', 'embedded':list(p)})
+        if layer['type'] == 'curves':
+            shot(f'停用曲线-{i:02d}', hide=[p])
+        if p not in objects and layer.get('mask'):
+            shot(f'辅助-{i:02d}', only=[p])
+            shot(f'辅助原件-{i:02d}', only=[p], unmask=[p])
     for i,p in enumerate(objects, 1):
         stem = str(i).zfill(2)
         shot(stem+'-单件', only=[p])
@@ -57,16 +68,21 @@ def make_plan(doc, audit):
         rear = tuple(t['rear'])
         shot(f'显露-{i}', hide=front)
         shot(f'再关后件-{i}', hide=front+[rear])
-    if 'move' in audit:
-        move = audit['move']
-        if (tuple(move['layer']) not in paths or any(type(move[k]) is not int for k in ('dx','dy'))
+    moves = ([audit['move']] if 'move' in audit else []) + audit.get('moves', [])
+    for i,move in enumerate(moves, 1):
+        if (tuple(move['layer']) not in paths or not any(p[:len(move['layer'])] == tuple(move['layer']) for p in objects)
+                or any(type(move[k]) is not int for k in ('dx','dy'))
                 or not (move['dx'] or move['dy'])):
-            raise ValueError('Move proof needs an existing layer and nonzero integer displacement')
-        shots.append({'file':'校样/移动.png','move':move})
+            raise ValueError('Move proof needs an editable object or its group and nonzero integer displacement')
+        shots.append({'file':f'校样/移动-{i:02d}.png','move':move})
     # Text assets must be exported in their named manifest locations to support the PNG bundle.
     for p, layer in leaves.items():
         if layer.get('type')=='text' and layer.get('file'):
             shots.append({'text':list(p),'contents':layer['text'],'file':layer['file']})
+    if audit.get('jpg'):
+        if not audit['jpg'].lower().endswith('.jpg'):
+            raise ValueError('Use a .jpg output filename')
+        shots.append({'file':audit['jpg'],'quality':12})
     files=[s['file'] for s in shots]
     if len(set(files))!=len(files):
         raise ValueError('Duplicate proof destination; assign distinct text and proof PNG paths')

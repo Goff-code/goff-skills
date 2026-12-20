@@ -24,7 +24,7 @@
         var shot = config.shots[i];
         if (!shot || typeof shot !== "object") throw Error("Invalid shot at index " + i);
         for (var field in shot) {
-            if (shot.hasOwnProperty(field) && !/^(file|hide|only|text|contents|unmask|move|quality)$/.test(field)) throw Error("Unknown shot field: " + field);
+            if (shot.hasOwnProperty(field) && !/^(file|hide|only|text|contents|unmask|move|quality|embedded)$/.test(field)) throw Error("Unknown shot field: " + field);
         }
         var output = relativeFile(shot.file), key = "$" + output.fsName.toLowerCase();
         if (!/\.(png|jpg)$/i.test(shot.file)) throw Error("Output must end in .png or .jpg: " + output);
@@ -98,7 +98,8 @@
             var temp = new File(files[i].parent.fsName + "/poster-proof-tmp-" + runId + "-" + i + ext);
             if (temp.exists || new Folder(temp.fsName).exists) throw Error("Temporary filename collision. Retry.");
             staged.push(temp);
-            copy.saveAs(temp, options, true, Extension.LOWERCASE);
+            if (shot.embedded) exportEmbedded(copy, shot.embedded, temp, options);
+            else copy.saveAs(temp, options, true, Extension.LOWERCASE);
             if (!temp.exists || temp.length === 0) throw Error("Output was not written: " + files[i]);
             report.push(shot.file);
             copy.close(SaveOptions.DONOTSAVECHANGES);
@@ -189,7 +190,29 @@
         desc.putObject(charIDToTypeID("T   "), charIDToTypeID("Lyr "), props);
         executeAction(charIDToTypeID("setd"), desc, DialogModes.NO);
     }
+    function exportEmbedded(doc, path, output, options) {
+        var layer = findLayer(doc, path), sid = stringIDToTypeID;
+        var descriptor = executeActionGet(maskLayerRef(layer)).getObjectValue(sid("smartObject"));
+        if (descriptor.hasKey(sid("linked")) && descriptor.getBoolean(sid("linked")))
+            throw Error("Linked object cannot prove an embedded source: " + path.join(" > "));
+        doc.activeLayer = layer;
+        if (layer.allLocked) layer.allLocked = false;
+        if (layer.positionLocked) layer.positionLocked = false;
+        var count = app.documents.length;
+        executeAction(sid("placedLayerEditContents"), new ActionDescriptor(), DialogModes.NO);
+        if (app.documents.length !== count + 1 || app.activeDocument === doc)
+            throw Error("Expected newly opened embedded Photoshop document");
+        var inner = app.activeDocument;
+        try { inner.saveAs(output, options, true, Extension.LOWERCASE); }
+        finally { inner.close(SaveOptions.DONOTSAVECHANGES); app.activeDocument = doc; }
+    }
     function validateShot(doc, shot) {
+        if (shot.embedded !== undefined) {
+            var obj = findLayer(doc, shot.embedded);
+            if (obj.typename !== "ArtLayer" || obj.kind !== LayerKind.SMARTOBJECT ||
+                !/\.png$/i.test(shot.file) || shot.only || shot.hide || shot.text || shot.move || shot.unmask)
+                throw Error("embedded requires one smart object and its own PNG output");
+        }
         if (shot.move !== undefined) {
             var mv = shot.move;
             if (!mv || typeof mv.dx !== "number" || typeof mv.dy !== "number" ||

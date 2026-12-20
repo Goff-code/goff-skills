@@ -194,15 +194,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("original", type=Path)
     parser.add_argument("proof", type=Path, help="lossless PNG rendered from the reopened PSD, all intended layers visible")
-    parser.add_argument("--min-exact", type=float, default=99, help="minimum exact pixel percentage, 0 to 100 (default 99)")
+    parser.add_argument("--min-exact", type=float, default=99, help="minimum exact pixel percentage, 99 to 100 (default 99)")
     parser.add_argument("--roi", action="append", default=[], metavar="NAME:X,Y,W,H", help="repeatable region in displayed source coordinates")
     parser.add_argument("--enforce-roi", action="store_true", help="require each selected ROI to meet the same threshold")
     parser.add_argument("--diff", type=Path, help="PNG map: black equal, amber small RGB change, red larger, cyan alpha change")
     parser.add_argument("--json", type=Path, help="write a machine-readable JSON report")
     args = parser.parse_args()
     try:
-        if not math.isfinite(args.min_exact) or not 0 <= args.min_exact <= 100:
-            raise ValueError("--min-exact must be between 0 and 100")
+        if not math.isfinite(args.min_exact) or not 99 <= args.min_exact <= 100:
+            raise ValueError("--min-exact must be between 99 and 100")
         if args.original.samefile(args.proof):
             raise ValueError("Select the original and a separate PNG exported from the reopened PSD")
         targets = {args.original.resolve(), args.proof.resolve()}

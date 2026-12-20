@@ -1,4 +1,4 @@
-"""Verify full-resolution reconstruction and object-toggle evidence for goff-image-99."""
+"""Verify full-resolution reconstruction and object-toggle evidence for goff-image."""
 import argparse
 import hashlib
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 from PIL import Image, ImageCms
-from check_assets import masked_image, ordered_leaves
+from check_assets import masked_image, ordered_leaves, input_path
 from check_fidelity import ensure_same_encoding, load_rgba, region_stats, roi_box
 from check_reveal import measure
 
@@ -50,6 +50,13 @@ def changes(a, b):
 
 def audit(original, manifest, proof, plan):
     doc, spec, rubric = (read_json(p) for p in (manifest, proof, plan))
+    reference = rubric.get("referenceKind", "original")
+    if reference not in ("original", "approved", "save"):
+        raise ValueError("Use original, approved or save as referenceKind")
+    if reference == "save" and not doc.get("beforeSave"):
+        raise ValueError("A save check needs an independently rendered beforeSave PNG")
+    if doc.get("beforeSave") and (reference == "save") != original.samefile(manifest.parent / doc["beforeSave"]):
+        raise ValueError("The beforeSave image can measure only save/reopen consistency")
     original_image, meta = load_rgba(original)
     canvas = original_image.size
     if tuple(doc[k] for k in ("width", "height")) != canvas:
@@ -68,7 +75,7 @@ def audit(original, manifest, proof, plan):
     bg = {p for p, layer in leaves.items() if layer.get("role") == "background"}
     if not objects or len(set(objects)) != len(objects) or support.intersection(objects):
         raise ValueError("Declare each editable object once, separate from support layers")
-    if set(objects) | support | bg != set(leaves):
+    if bg & (support | set(objects)) or set(objects) | support | bg != set(leaves):
         raise ValueError("Declare every leaf as an editable object, a background or a support layer")
 
     def load(path):
@@ -80,7 +87,9 @@ def audit(original, manifest, proof, plan):
 
     index = {}
     files = set()
-    moved = None
+    embedded = {}
+    moves = ([rubric["move"]] if "move" in rubric else []) + rubric.get("moves", [])
+    moved = []
     for shot in spec["shots"]:
         path = (proof.parent / shot["file"]).resolve()
         if path.suffix.lower() != ".png":
@@ -88,9 +97,15 @@ def audit(original, manifest, proof, plan):
         if path in files:
             raise ValueError(f"Proof file reused across states: {path}")
         files.add(path)
+        if "embedded" in shot:
+            obj = layer_path(shot["embedded"])
+            if obj in embedded or not leaves[obj].get("smart"):
+                raise ValueError("Unexpected or duplicate embedded proof")
+            embedded[obj] = path
+            continue
         if "move" in shot:
-            if shot["move"] == rubric.get("move") and not any(k in shot for k in ("only", "hide", "unmask", "text")):
-                moved = path
+            if not any(k in shot for k in ("only", "hide", "unmask", "text")):
+                moved.append((shot["move"], path))
             continue
         sel = shot.get("only", [])
         if "text" in shot:
@@ -113,43 +128,119 @@ def audit(original, manifest, proof, plan):
         raise ValueError("No visible source or output pixels to measure")
     exact = visible["exact_pixels"]
     delta = total - exact
-    grade = "二代" if 100 * exact >= 99 * total else "一代级" if 100 * exact >= 95 * total else "待修"
+    matches = fidelity["meets_threshold"]
     failures = []
     report = {"source_sha256": digest(original), "psd_sha256": digest(psd), "full_png_sha256": digest(index[state()]),
               "size": canvas, "encoding": meta["encoding"], "pixels": canvas[0] * canvas[1],
               "visible_pixels": total, "excluded_transparent_pixels": canvas[0] * canvas[1] - total,
               "exact_pixels": exact, "different_pixels": delta, "exact_percent": 100 * exact / total,
-              "pixel_grade": grade, "required_percent": 99, "objects": [], "reveal": [], "failures": failures}
+              "reference_kind": reference, "pixel_pass": matches, "required_percent": 99,
+              "canvas_exact_percent": fidelity["canvas"]["exact_pct"], "embedded": [], "moves": [], "objects": [], "reveal": [], "failures": failures}
     if len(leaves) > 1 and recorded_layers < 2:
         failures.append("PSD contains no editable layer stack for the declared multi-layer manifest")
+    if not doc.get("transparentBackground", not bg and original_image.getchannel("A").getextrema()[0] < 255) and full.getchannel("A").getextrema()[0] != 255:
+        failures.append("Unintended transparency in opaque output. Check placement and resampled edges.")
     if full.getchannel("A").getextrema() == (255, 255):
         with Image.open(psd) as im:
             if changes(im.convert("RGBA"), full):
                 failures.append("PSD merged pixels differ from the declared native full export")
-    if "move" in rubric:
-        if moved is None or not changes(full, load(moved)):
-            failures.append("Expected a visibly changed native move proof")
-    if grade != "二代":
+    for move in moves:
+        at = layer_path(move["layer"])
+        if not any(p[:len(at)] == at for p in objects):
+            raise ValueError("Move must affect a declared object")
+        path = next((p for spec_move, p in moved if spec_move == move), None)
+        changed = changes(full, load(path)) if path else 0
+        report["moves"].append({"layer": move["layer"], "changed_pixels": changed})
+        if not changed:
+            failures.append(f"Missing visible move: {move['layer']}")
+    if not matches:
         failures.append(f"Below 99 percent: {exact} of {total} visible pixels match exactly")
 
+    if "baseSource" in rubric and (len(bg) != 1 or not leaves[next(iter(bg))].get("smart")):
+        raise ValueError("baseSource requires exactly one embedded bottom background")
+    if not moves and len(leaves) > 1:
+        failures.append("Missing move proof for a principal object")
     for p, layer in leaves.items():
-        art = load(manifest.parent / layer["file"])
-        if changes(original_image, art) == 0 and (len(leaves) != 1 or art.getchannel("A").getextrema()[0] != 0):
-            failures.append(f"Complete source used as layer: {p}")
+        if layer["type"] == "curves":
+            if p not in support:
+                raise ValueError("Declare curve adjustments as support")
+            if not changes(full, shot(state(hide=[p]))):
+                failures.append(f"No visible curve effect: {p}")
+            continue
+        asset = input_path(manifest.parent, layer["file"], "artwork")
+        raw_art, art_meta = load_rgba(asset, require_png=True)
+        ensure_same_encoding(meta, art_meta)
+        if "place" not in layer and raw_art.size != canvas:
+            raise ValueError(f"Unexpected asset dimensions: {p}")
+        if layer.get("smart"):
+            if p not in embedded or embedded[p].samefile(asset):
+                raise ValueError(f"Missing independent embedded proof: {p}")
+            inner, inner_meta = load_rgba(embedded[p], require_png=True)
+            ensure_same_encoding(art_meta, inner_meta)
+            # Photoshop's Convert to Smart Object trims only the outer, fully transparent
+            # rows/columns of a cutout. Never excuse a crop of the original photograph.
+            expected_inner = raw_art
+            trim = None
+            if inner.size != raw_art.size and p not in bg:
+                trim = raw_art.getchannel("A").getbbox()
+                if trim:
+                    expected_inner = raw_art.crop(trim)
+            if inner.size != expected_inner.size or changes(inner, expected_inner):
+                failures.append(f"Embedded content differs from asset: {p}")
+            report["embedded"].append({"layer": p, "size": inner.size, "trim_box": trim, "asset_sha256": digest(asset)})
+            if p in bg and "baseSource" in rubric:
+                base_path = input_path(manifest.parent, rubric["baseSource"], "baseSource")
+                base_photo, base_meta = load_rgba(base_path, require_png=True)
+                ensure_same_encoding(base_meta, inner_meta)
+                if base_path.samefile(embedded[p]):
+                    raise ValueError("Use a separate customer source for baseSource")
+                count = changes(inner, base_photo) if inner.size == base_photo.size else None
+                report["base_changed_pixels"] = count
+                if count != 0:
+                    failures.append("Embedded background differs from the customer original")
+        # The incoming base photo can be a complete original, never the composite target.
+        single = len(leaves) == 1 and raw_art.getchannel("A").getextrema()[0] == 0
+        def check_plate(image):
+            if single or image.size != canvas:
+                return
+            if not changes(original_image, image) or not changes(full, image):
+                failures.append(f"Complete target used as layer: {p}")
+            elif p not in bg and image.getchannel("A").getextrema()[0] == 255:
+                if region_stats(original_image, image, (0, 0, *canvas), 99)["meets_threshold"]:
+                    failures.append(f"Near-identical opaque target used as an asset: {p}")
+        check_plate(raw_art)
+        if "completeFile" in layer:
+            check_plate(load_rgba(input_path(manifest.parent, layer["completeFile"], "completeFile"))[0])
         if p in bg and len(leaves) > 1:
-            if changes(shot(state(only=[p])), full) == 0:
-                failures.append(f"Solo background contains full scene: {p}")
-        if p not in objects:
+            base_solo = shot(state(only=[p]))
+            if not changes(base_solo, full) or not changes(shot(state(hide=[p])),full):
+                failures.append("Base already contains the whole result or is fully covered")
+            if "place" not in layer and "mask" not in layer and changes(base_solo,raw_art):
+                failures.append("The visible background differs from its declared source")
+        if p not in objects and not layer.get("mask"):
             continue
         mask = layer.get("mask")
-        if mask:
-            raw = shot(state(only=[p], unmask=[p]))
-            if changes(raw, art):
-                failures.append(f"Unmasked native export differs from the recoverable source: {p}")
-            art = masked_image(manifest.parent / layer["file"], manifest.parent / mask, canvas)
         solo = shot(state(only=[p]))
-        if changes(solo, art) or not solo.getchannel("A").getbbox():
-            failures.append(f"Solo export differs from the independent asset or is empty: {p}")
+        raw = shot(state(only=[p], unmask=[p])) if mask else solo
+        if "place" in layer:
+            check_plate(raw)
+        if "place" not in layer and changes(raw, raw_art):
+            failures.append(f"Native object differs from unmasked source: {p}")
+        if mask:
+            if not changes(solo, raw):
+                failures.append(f"Mask has no visible effect: {p}")
+            if "place" in layer:
+                # Use the unmasked Photoshop render, including its native interpolation.
+                path = index[state(only=[p], unmask=[p])]
+            else:
+                path = asset
+            expected = masked_image(path, manifest.parent / mask, canvas)
+            if changes(solo, expected):
+                failures.append(f"Solo export differs from masked asset: {p}")
+        if not solo.getchannel("A").getbbox():
+            failures.append(f"Empty object: {p}")
+        if p not in objects:
+            continue
         # Prefer hiding the physical item. Its group may own a corresponding shadow.
         hide_at = next((p[:n] for n in range(len(p), 0, -1) if state(hide=[p[:n]]) in index), None)
         if hide_at is None:
@@ -164,7 +255,7 @@ def audit(original, manifest, proof, plan):
     for test in rubric["reveal"]:
         front = {layer_path(p) for p in test["hide"]}
         rear = layer_path(test["rear"])
-        if not front or not any(p[:len(rear)] == rear for p in objects) or any(
+        if not front or not any(p[:len(rear)] == rear for p in set(objects) | bg) or any(
                 rear[:len(p)] == p or p[:len(rear)] == rear for p in front):
             raise ValueError("Reveal needs disjoint, separately controllable foreground and rear objects")
         area, bounds = roi_box(test["roi"], canvas)
@@ -188,6 +279,7 @@ def audit(original, manifest, proof, plan):
     if not rubric["reveal"] and not str(rubric.get("no_overlap_reason", "")).strip():
         raise ValueError("Provide overlap evidence or describe why this design has no overlapping objects")
     report["automated_pass"] = not failures
+    report["target_pixel_pass"] = matches if reference != "save" else None
     report["manual_review"] = "Inspect each solo, exposed material and moved object on neutral light/dark grounds"
     return report
 
