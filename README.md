@@ -1,6 +1,6 @@
 # Goff Skills
 
-在 Codex 里输入 [`$goff-skill`](skills/goff-skill/SKILL.md) 打开菜单，或直接点名需要的技能。设计工具可以单独提取素材、制作分层 PSD 或绘制可编辑的 Illustrator 文件。四种思考方式可以单独用，也可以组合。
+在 ChatGPT 桌面端输入 `@` 搜索技能，在 Codex CLI 或 IDE 扩展中输入 `$` 搜索。用 [`$goff-skill`](skills/goff-skill/SKILL.md) 打开菜单，或直接点名需要的技能。设计工具可以单独提取素材、制作分层 PSD 或绘制可编辑的 Illustrator 文件。五种思考方式可以单独用，也可以组合。
 
 > **旧版用户请注意**　以前用 `$goff-image` 做 PSD 的任务，现在改用 `$goff-psd`。新版 `$goff-image` 专门提取独立素材，`$goff-ai` 负责制作 Illustrator 源文件。
 
@@ -40,10 +40,10 @@ $goff-ai 按确认稿绘制海报。文字能改，花束尽量画成矢量。�
 npx -y skills add Goff-code/goff-skills -a codex -g -s goff-image goff-psd goff-ai goff-skill -y
 ```
 
-**安装整套技能，包含四种思考方式**
+**安装整套技能，包含五种思考方式**
 
 ```sh
-npx -y skills add Goff-code/goff-skills -a codex -g -s goff-skill goff-image goff-psd goff-ai goff-think-1 goff-think-2 goff-think-3 goff-think-4 -y
+npx -y skills add Goff-code/goff-skills -a codex -g -s goff-skill goff-image goff-psd goff-ai goff-think-1 goff-think-2 goff-think-3 goff-think-4 goff-think-5 -y
 ```
 
 **只安装一个技能**，例如 Illustrator。也可以把命令里的 `goff-ai` 换成 `goff-image` 或 `goff-psd`。
@@ -74,7 +74,7 @@ npx -y skills add Goff-code/goff-skills -a codex -g -s goff-ai -y
 | Photoshop | [制作顺序](skills/goff-psd/references/photoshop-workflow.md) · [分层装配](skills/goff-psd/references/assembly.md) · [复开与验收](skills/goff-psd/references/release-audit.md) |
 | Illustrator | [制作顺序](skills/goff-ai/references/workflow.md) · [原生绘制与清单](skills/goff-ai/references/native.md) · [验收与像素图说明](skills/goff-ai/references/acceptance.md) |
 
-## 四种思考方式
+## 五种思考方式
 
 | 技能 | 什么时候用 |
 | --- | --- |
@@ -82,5 +82,8 @@ npx -y skills add Goff-code/goff-skills -a codex -g -s goff-ai -y
 | [`$goff-think-2` · 先问再做](skills/goff-think-2/SKILL.md) | 先澄清会改变方向的问题，再比较三种方案。 |
 | [`$goff-think-3` · 跨领域借鉴](skills/goff-think-3/SKILL.md) | 从其他行业寻找解决过同类问题的做法。 |
 | [`$goff-think-4` · 反方检验](skills/goff-think-4/SKILL.md) | 找出方案最容易失败的假设，判断是否值得继续。 |
+| [`$goff-think-5` · 多方法探索](skills/goff-think-5/SKILL.md) | 不预设尝试次数。只要还有值得探索的不同方法，就继续尝试并验证结果。 |
 
 输入 `$goff-skill 1+4` 可以先拆解问题，再从反方检验结论。打开菜单后也可以说“看第 3 条原文”。
+
+用 `$goff-skill 4+5` 可以先找出方案的关键弱点，再用不同方法逐一验证。也可以直接选择 `goff-think-5` 并附上任务。
