@@ -1,6 +1,6 @@
 interface:
   display_name: "goff-psd"
-  short_description: "从原片和独立素材制作可编辑 PSD，复开核验图层与 99% 像素一致率"
-  default_prompt: "使用 $goff-psd 按真实 Photoshop 制作顺序处理这张图。保留原件，独立备料，分层合成，复开检查关层、移位、蒙版和至少 99% 的严格像素一致率，交完整素材包、分层 PSD 和高清无水印 JPG。"
+  short_description: "从原片和独立素材制作可编辑 PSD，逐层关图修净，优先于 99% 像素目标"
+  default_prompt: "使用 $goff-psd 按真实 Photoshop 制作顺序处理这张图。保留原件，独立备料，分层合成，复开逐层逐组检查关闭、移位、蒙版和露出的底景，修净复测后交付。净度优先于 99% 像素目标，如实报告实测值，交完整素材包、分层 PSD 和高清无水印 JPG。"
 policy:
   allow_implicit_invocation: false

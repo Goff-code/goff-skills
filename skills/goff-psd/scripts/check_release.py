@@ -86,6 +86,7 @@ def audit(original, manifest, proof, plan):
         return image
 
     index = {}
+    restored = None
     files = set()
     embedded = {}
     moves = ([rubric["move"]] if "move" in rubric else []) + rubric.get("moves", [])
@@ -97,6 +98,11 @@ def audit(original, manifest, proof, plan):
         if path in files:
             raise ValueError(f"Proof file reused across states: {path}")
         files.add(path)
+        if "roundtrip" in shot:
+            if restored is not None or shot["roundtrip"] is not True or set(shot) != {"file", "roundtrip"}:
+                raise ValueError("Expected one dedicated native roundtrip PNG")
+            restored = path
+            continue
         if "embedded" in shot:
             obj = layer_path(shot["embedded"])
             if obj in embedded or not leaves[obj].get("smart"):
@@ -130,12 +136,35 @@ def audit(original, manifest, proof, plan):
     delta = total - exact
     matches = fidelity["meets_threshold"]
     failures = []
-    report = {"source_sha256": digest(original), "psd_sha256": digest(psd), "full_png_sha256": digest(index[state()]),
+    report = {"psd_file": doc["output"], "source_sha256": digest(original), "psd_sha256": digest(psd), "full_png_sha256": digest(index[state()]),
               "size": canvas, "encoding": meta["encoding"], "pixels": canvas[0] * canvas[1],
               "visible_pixels": total, "excluded_transparent_pixels": canvas[0] * canvas[1] - total,
               "exact_pixels": exact, "different_pixels": delta, "exact_percent": 100 * exact / total,
               "reference_kind": reference, "pixel_pass": matches, "required_percent": 99,
               "canvas_exact_percent": fidelity["canvas"]["exact_pct"], "embedded": [], "moves": [], "objects": [], "reveal": [], "failures": failures}
+    if restored is None:
+        raise ValueError("Missing native visibility roundtrip. Regenerate the proof plan.")
+    report["roundtrip_changed_pixels"] = changes(full, load(restored))
+    if report["roundtrip_changed_pixels"]:
+        failures.append("Restoring visibility changed the saved composition")
+    toggles = {}
+    report["toggles"] = []
+    for p in dict.fromkeys(p[:n] for p in leaves for n in range(1, len(p) + 1)):
+        key = state(hide=[p])
+        if key not in index:
+            raise ValueError(f"Missing single-hide PNG for {p}. Group and child checks are separate.")
+        toggles[p] = changes(full, shot(key))
+        row = {"path": p, "kind": leaves[p]["type"] if p in leaves else "group",
+               "off": str(index[key].relative_to(proof.parent.resolve())),
+               "changed_pixels": toggles[p], "review": "pending" if toggles[p] else "inspect_occlusion"}
+        if p in leaves and row["kind"] != "curves":
+            solo_key = state(only=[p])
+            if solo_key not in index:
+                raise ValueError(f"Missing solo PNG for {p}")
+            if p in support and not leaves[p].get("mask"):
+                shot(solo_key)
+            row["solo"] = str(index[solo_key].relative_to(proof.parent.resolve()))
+        report["toggles"].append(row)
     if len(leaves) > 1 and recorded_layers < 2:
         failures.append("PSD contains no editable layer stack for the declared multi-layer manifest")
     if not doc.get("transparentBackground", not bg and original_image.getchannel("A").getextrema()[0] < 255) and full.getchannel("A").getextrema()[0] != 255:
@@ -153,8 +182,7 @@ def audit(original, manifest, proof, plan):
         report["moves"].append({"layer": move["layer"], "changed_pixels": changed})
         if not changed:
             failures.append(f"Missing visible move: {move['layer']}")
-    if not matches:
-        failures.append(f"Below 99 percent: {exact} of {total} visible pixels match exactly")
+
 
     if "baseSource" in rubric and (len(bg) != 1 or not leaves[next(iter(bg))].get("smart")):
         raise ValueError("baseSource requires exactly one embedded bottom background")
@@ -241,14 +269,14 @@ def audit(original, manifest, proof, plan):
             failures.append(f"Empty object: {p}")
         if p not in objects:
             continue
-        # Prefer hiding the physical item. Its group may own a corresponding shadow.
+        # Require the physical item. Its group may own a corresponding shadow.
         hide_at = next((p[:n] for n in range(len(p), 0, -1) if state(hide=[p[:n]]) in index), None)
         if hide_at is None:
             raise ValueError(f"Missing hide proof: {p}")
         # A broad parent that also removes a different editable object cannot establish independence.
         if any(q != p and q[:len(hide_at)] == hide_at for q in objects):
             raise ValueError(f"Hide proof for {p} removes another declared object")
-        modified = changes(full, shot(state(hide=[hide_at])))
+        modified = toggles[hide_at]
         report["objects"].append({"layer": p, "hide": hide_at, "changed_pixels": modified})
     # A fully occluded object's contribution may only appear after the foreground is removed.
     revealed = set()
@@ -278,9 +306,13 @@ def audit(original, manifest, proof, plan):
             failures.append(f"Object has no visible contribution in tested states: {obj['layer']}")
     if not rubric["reveal"] and not str(rubric.get("no_overlap_reason", "")).strip():
         raise ValueError("Provide overlap evidence or describe why this design has no overlapping objects")
+    report["structure_pass"] = not failures
+    if not matches:
+        failures.append(f"Below 99 percent: {exact} of {total} visible pixels match exactly")
     report["automated_pass"] = not failures
+    report["cleanliness"] = "requires_visual_review"
     report["target_pixel_pass"] = matches if reference != "save" else None
-    report["manual_review"] = "Inspect each solo, exposed material and moved object on neutral light/dark grounds"
+    report["manual_review"] = "Review every layer and group at 100%, fine edges at 200-400%, including solo, hide, exposed background, dependencies, moves and nested content. No automatic cleanliness pass."
     return report
 
 

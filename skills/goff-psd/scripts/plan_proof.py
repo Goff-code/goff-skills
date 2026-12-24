@@ -63,6 +63,13 @@ def make_plan(doc, audit):
                       and sum(q[:j]==p[:j] for q in objects)==1
                       and not any(k[:j]==p[:j] and v.get('role')=='background' for k,v in leaves.items())), p)
         shot(stem+'-关闭', hide=[owner])
+    # A parent toggle must never stand in for its children, including support.
+    for i, p in enumerate(sorted(groups), 1):
+        shot(f'逐组关闭-{i:03d}', hide=[p])
+    for i, p in enumerate(leaves, 1):
+        shot(f'逐层关闭-{i:03d}', hide=[p])
+        if leaves[p]['type'] != 'curves':
+            shot(f'逐层独显-{i:03d}', only=[p])
     for i,t in enumerate(audit['reveal'], 1):
         front = [tuple(v) for v in t['hide']]
         rear = tuple(t['rear'])
@@ -75,6 +82,7 @@ def make_plan(doc, audit):
                 or not (move['dx'] or move['dy'])):
             raise ValueError('Move proof needs an editable object or its group and nonzero integer displacement')
         shots.append({'file':f'校样/移动-{i:02d}.png','move':move})
+    shots.append({'file':'校样/逐层复原.png', 'roundtrip':True})
     # Text assets must be exported in their named manifest locations to support the PNG bundle.
     for p, layer in leaves.items():
         if layer.get('type')=='text' and layer.get('file'):

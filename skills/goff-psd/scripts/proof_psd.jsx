@@ -24,7 +24,7 @@
         var shot = config.shots[i];
         if (!shot || typeof shot !== "object") throw Error("Invalid shot at index " + i);
         for (var field in shot) {
-            if (shot.hasOwnProperty(field) && !/^(file|hide|only|text|contents|unmask|move|quality|embedded)$/.test(field)) throw Error("Unknown shot field: " + field);
+            if (shot.hasOwnProperty(field) && !/^(file|hide|only|text|contents|unmask|move|quality|embedded|roundtrip)$/.test(field)) throw Error("Unknown shot field: " + field);
         }
         var output = relativeFile(shot.file), key = "$" + output.fsName.toLowerCase();
         if (!/\.(png|jpg)$/i.test(shot.file)) throw Error("Output must end in .png or .jpg: " + output);
@@ -67,10 +67,16 @@
             }
             report.push("Verified " + config.requiredMasks.length + " enabled masks in reopened PSD");
         }
-        for (i = 0; i < config.shots.length; i++) validateShot(base, config.shots[i]);
+        var hasRoundTrip = false;
+        for (i = 0; i < config.shots.length; i++) {
+            validateShot(base, config.shots[i]);
+            if (config.shots[i].roundtrip) hasRoundTrip = true;
+        }
+        if (hasRoundTrip) verifyCoverage(base, []);
         for (i = 0; i < config.shots.length; i++) {
             shot = config.shots[i];
             copy = base.duplicate("Poster layer proof");
+            if (shot.roundtrip) toggleBack(copy);
             if (shot.hide) {
                 for (var j = 0; j < shot.hide.length; j++) findLayer(copy, shot.hide[j]).visible = false;
             } else if (shot.only || shot.text) {
@@ -206,7 +212,35 @@
         try { inner.saveAs(output, options, true, Extension.LOWERCASE); }
         finally { inner.close(SaveOptions.DONOTSAVECHANGES); app.activeDocument = doc; }
     }
+    // Resolve every actual path, including layers accidentally omitted from the manifest.
+    function verifyCoverage(node, parentPath) {
+        for (var i = 0; i < node.layers.length; i++) {
+            var l = node.layers[i], path = parentPath.concat([l.name]), found = false;
+            for (var k = 0; k < config.shots.length; k++) {
+                var s = config.shots[k];
+                if (!s.hide || s.hide.length !== 1 || s.move || s.unmask ||
+                    !/\.png$/i.test(s.file) || s.hide[0].length !== path.length) continue;
+                var j = 0;
+                while (j < path.length && s.hide[0][j] === path[j]) j++;
+                if (j === path.length) { found = true; break; }
+            }
+            if (!found) throw Error("Missing single-hide proof for actual PSD layer: " + path.join(" > "));
+            if (l.typename === "LayerSet") verifyCoverage(l, path);
+        }
+    }
+    function toggleBack(node) {
+        for (var i = 0; i < node.layers.length; i++) {
+            var layer = node.layers[i], wasVisible = layer.visible;
+            layer.visible = !wasVisible;
+            layer.visible = wasVisible;
+            if (layer.visible !== wasVisible) throw Error("Visibility not restored: " + layer.name);
+            if (layer.typename === "LayerSet") toggleBack(layer);
+        }
+    }
     function validateShot(doc, shot) {
+        if (shot.roundtrip !== undefined && (shot.roundtrip !== true || !/\.png$/i.test(shot.file) ||
+            shot.only || shot.hide || shot.text || shot.move || shot.unmask || shot.embedded))
+            throw Error("roundtrip needs a dedicated PNG");
         if (shot.embedded !== undefined) {
             var obj = findLayer(doc, shot.embedded);
             if (obj.typename !== "ArtLayer" || obj.kind !== LayerKind.SMARTOBJECT ||
